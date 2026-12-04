@@ -1,13 +1,9 @@
 package cz.solvina.options.adapters.inbound.jobs
 
-import cz.solvina.options.adapters.outbound.ibkr.cache.IbkrContractCache
 import cz.solvina.options.adapters.outbound.ibkr.cache.IbkrOptionParamsCache
-import cz.solvina.options.domain.features.scanner.BearCallScannerConfig
-import cz.solvina.options.domain.features.scanner.BullPutScannerConfig
 import cz.solvina.options.domain.features.scanner.ScannerConfig
 import cz.solvina.options.domain.features.universe.UniversePort
 import cz.solvina.options.domain.features.volatility.VolatilityPort
-import cz.solvina.options.domain.models.OptionType
 import cz.solvina.options.domain.models.Symbol
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
@@ -26,15 +22,12 @@ import org.springframework.stereotype.Component
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
-import java.time.LocalDate
-import java.time.temporal.ChronoUnit
-import kotlin.math.abs
 
 private val logger = KotlinLogging.logger {}
 
 /**
- * Pre-warms the slow-changing option reference data — IV rank, option params (expirations/strikes),
- * and verified strikes + conIds for the near-target expiry — so the first scan after the US open
+ * Pre-warms the slow-changing option reference data — IV rank and option params (expirations/strikes)
+ * — so the first scan after the US open
  * doesn't do all that cold IBKR work at once (the cause of the ~22-min open scan). Runs on a
  * pre-open schedule AND after every restart; both funnel through the same per-item, restart-safe
  * refresh guard so redundant work is skipped.
@@ -44,7 +37,7 @@ private val logger = KotlinLogging.logger {}
  *    served-stale-and-refreshed rather than re-fetched from scratch).
  *  - Option params are persisted + warm-loaded, and skipped here when the warm value is younger than
  *    [refreshIntervalHours] — so a restart within the window reuses the DB copy instead of re-fetching.
- *  - Verified strikes are cached in memory until expiry; the fetch is a no-op once warmed for the day.
+ *  - Verified strikes are deliberately NOT warmed (2026-12-04, Gateway heap) — see [warmOne].
  *
  * Never touches live data (greeks/quotes/prices) — those are always fetched fresh at scan time.
  */
@@ -53,9 +46,6 @@ class ReferenceDataWarmupScheduler(
     private val universePort: UniversePort,
     private val volatilityPort: VolatilityPort,
     private val optionParamsCache: IbkrOptionParamsCache,
-    private val contractCache: IbkrContractCache,
-    private val bullPut: BullPutScannerConfig,
-    private val bearCall: BearCallScannerConfig,
     private val scannerConfig: ScannerConfig,
     private val clock: Clock,
     @Value("\${reference-warmup.enabled:true}") private val enabled: Boolean,
@@ -133,29 +123,12 @@ class ReferenceDataWarmupScheduler(
                     }
             }
 
-        // 3. Verified strikes + conIds for the near-target expiry (PUT always; CALL when bear-call is on).
-        if (params == null || params.expirations.isEmpty()) return
-        nearestExpiry(params.expirations, bullPut.minDte, bullPut.maxDte, bullPut.preferredDte)?.let { exp ->
-            runCatching { contractCache.getOrFetchVerifiedStrikes(symbol, exp, OptionType.PUT) }
-                .onFailure { logger.debug { "[$symbol] warmup verified-strikes (PUT) skipped: ${it.message}" } }
-        }
-        if (bearCall.enabled) {
-            nearestExpiry(params.expirations, bearCall.minDte, bearCall.maxDte, bearCall.preferredDte)?.let { exp ->
-                runCatching { contractCache.getOrFetchVerifiedStrikes(symbol, exp, OptionType.CALL) }
-                    .onFailure { logger.debug { "[$symbol] warmup verified-strikes (CALL) skipped: ${it.message}" } }
-            }
-        }
-    }
-
-    private fun nearestExpiry(
-        expirations: Set<LocalDate>,
-        minDte: Int,
-        maxDte: Int,
-        preferredDte: Int,
-    ): LocalDate? {
-        val today = LocalDate.now(clock)
-        return expirations
-            .filter { ChronoUnit.DAYS.between(today, it).toInt() in minDte..maxDte }
-            .minByOrNull { abs(ChronoUnit.DAYS.between(today, it).toInt() - preferredDte) }
+        // Verified strikes are NOT warmed here any more (2026-12-04). Each lookup is an exchange-less
+        // option reqContractDetails that returns the expiry on every listing exchange (~650 contracts),
+        // and IB Gateway keeps every contract definition it hands out. Warming PUT + CALL for all ~113
+        // symbols put ~164k definitions (~1.5 GB) in Gateway's 1 GB heap — the 12-04 03:38 heap dump —
+        // and that OOM / GC stall is what killed the 12-01 and 12-03 US sessions. The scan fetches them
+        // lazily, only for symbols that pass the cheap gates (IV rank, regime), on the side it trades.
+        if (params == null) logger.debug { "[$symbol] warmup: no option params" }
     }
 }
