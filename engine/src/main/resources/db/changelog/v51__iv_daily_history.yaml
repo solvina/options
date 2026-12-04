@@ -1,0 +1,15 @@
+databaseChangeLog:
+  # ---------------------------------------------------------------------------
+  # 2026-12-04: keep the daily IV series next to the rank, so a refresh asks IBKR only for the days
+  # since the last stored bar instead of 365 days every time. Format "yyyy-MM-dd:iv;..." oldest first.
+  # The full 365-day fetch on every hourly refresh and every warmup made IB Gateway hold ~850 MB of
+  # heap (2026-12-03 GC log) and stall the US session on 12-01 and 12-03. Null until the first refresh.
+  # ---------------------------------------------------------------------------
+  - changeSet:
+      id: v51__iv_daily_history
+      author: claude
+      changes:
+        - addColumn:
+            tableName: iv_rank_cache
+            columns:
+              - column: { name: iv_history, type: TEXT }

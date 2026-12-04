@@ -95,3 +95,5 @@ databaseChangeLog:
       file: db/changelog/v49__candidate_pool.yaml
   - include:
       file: db/changelog/v50__ai_preferred_strategy.yaml
+  - include:
+      file: db/changelog/v51__iv_daily_history.yaml

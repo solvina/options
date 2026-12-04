@@ -29,4 +29,7 @@ class IvRankCacheEntity(
     /** Comma-separated daily IVs, oldest first. */
     @Column(name = "recent_ivs", columnDefinition = "TEXT")
     var recentIvs: String? = null,
+    /** Daily IV series "yyyy-MM-dd:iv;…", oldest first (v51); lets a refresh fetch only the new days. */
+    @Column(name = "iv_history", columnDefinition = "TEXT")
+    var ivHistory: String? = null,
 )

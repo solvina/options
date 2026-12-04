@@ -2,6 +2,7 @@ package cz.solvina.options.domain.features.volatility
 
 import cz.solvina.options.domain.models.Symbol
 import java.time.Instant
+import java.time.LocalDate
 
 /** A persisted IV-rank snapshot, used to warm the in-memory cache across restarts. */
 data class StoredIvRank(
@@ -10,6 +11,14 @@ data class StoredIvRank(
     val calculatedAt: Instant,
     /** Summary of the IV history the rank was computed from; null on rows from before v45. */
     val summary: IvSummary? = null,
+    /** Daily IV series the rank was computed from, oldest first; empty on rows from before v51. */
+    val history: List<IvPoint> = emptyList(),
+)
+
+/** One day of IBKR's OPTION_IMPLIED_VOLATILITY index. */
+data class IvPoint(
+    val date: LocalDate,
+    val iv: Double,
 )
 
 /** Where today's IV index sits in its own history (IBKR OPTION_IMPLIED_VOLATILITY, 30-day index). */

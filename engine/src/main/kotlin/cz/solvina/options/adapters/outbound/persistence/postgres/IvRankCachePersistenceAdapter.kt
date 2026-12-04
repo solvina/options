@@ -2,6 +2,7 @@ package cz.solvina.options.adapters.outbound.persistence.postgres
 
 import cz.solvina.options.adapters.outbound.persistence.postgres.entity.IvRankCacheEntity
 import cz.solvina.options.adapters.outbound.persistence.postgres.repository.IvRankCacheRepository
+import cz.solvina.options.domain.features.volatility.IvPoint
 import cz.solvina.options.domain.features.volatility.IvRankStorePort
 import cz.solvina.options.domain.features.volatility.IvSummary
 import cz.solvina.options.domain.features.volatility.StoredIvRank
@@ -9,6 +10,7 @@ import cz.solvina.options.domain.models.Symbol
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.springframework.stereotype.Component
+import java.time.LocalDate
 import java.util.Locale
 
 @Component
@@ -36,8 +38,25 @@ class IvRankCachePersistenceAdapter(
             } else {
                 null
             }
-        return StoredIvRank(rank = rank, currentIv = currentIv, calculatedAt = calculatedAt, summary = summary)
+        return StoredIvRank(
+            rank = rank,
+            currentIv = currentIv,
+            calculatedAt = calculatedAt,
+            summary = summary,
+            history = parseHistory(ivHistory),
+        )
     }
+
+    private fun parseHistory(raw: String?): List<IvPoint> =
+        raw
+            ?.split(";")
+            ?.mapNotNull { entry ->
+                val parts = entry.split(":")
+                if (parts.size != 2) return@mapNotNull null
+                val date = runCatching { LocalDate.parse(parts[0]) }.getOrNull() ?: return@mapNotNull null
+                val iv = parts[1].toDoubleOrNull() ?: return@mapNotNull null
+                IvPoint(date, iv)
+            }.orEmpty()
 
     override suspend fun save(
         symbol: Symbol,
@@ -55,6 +74,10 @@ class IvRankCachePersistenceAdapter(
                     ivPercentile = value.summary?.percentile,
                     sampleDays = value.summary?.sampleDays,
                     recentIvs = value.summary?.recent?.joinToString(",") { "%.5f".format(Locale.ROOT, it) },
+                    ivHistory =
+                        value.history
+                            .takeIf { it.isNotEmpty() }
+                            ?.joinToString(";") { "${it.date}:${"%.6f".format(Locale.ROOT, it.iv)}" },
                 ),
             )
         }

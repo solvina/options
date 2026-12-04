@@ -2,6 +2,7 @@ package cz.solvina.options.volatility
 
 import cz.solvina.options.domain.features.scanner.ScannerConfig
 import cz.solvina.options.domain.features.volatility.HistoricalDataPort
+import cz.solvina.options.domain.features.volatility.IvPoint
 import cz.solvina.options.domain.features.volatility.IvRankService
 import cz.solvina.options.domain.features.volatility.IvRankStorePort
 import cz.solvina.options.domain.features.volatility.StoredIvRank
@@ -55,6 +56,7 @@ class IvRankServiceTest {
 
     // IV bars: min=0.1, max=0.5, current(last)=0.3 → rank = (0.3-0.1)/(0.5-0.1)*100 = 50%
     private val fetchCount = AtomicInteger(0)
+    private val requestedDays = mutableListOf<Int>()
     private val histPort =
         object : HistoricalDataPort {
             override fun fetchDailyBars(
@@ -62,6 +64,7 @@ class IvRankServiceTest {
                 days: Int,
             ): Flow<HistoricalBar> {
                 fetchCount.incrementAndGet()
+                requestedDays += days
                 val bars =
                     listOf(0.2, 0.1, 0.5, 0.3).mapIndexed { i, iv ->
                         HistoricalBar(date = LocalDate.of(2026, 1, i + 1), close = BigDecimal("100"), iv = iv)
@@ -125,5 +128,49 @@ class IvRankServiceTest {
             assertEquals(99.0, result.rank, 1e-6, "the stale value is served immediately")
             assertEquals(1, fetchCount.get(), "a background refresh fetched fresh history")
             assertEquals(50.0, store.saved[symbol]!!.rank, 1e-6, "the refreshed value was persisted")
+        }
+
+    @Test
+    fun `cold lookup fetches the full year once and persists the daily series`() =
+        runTest {
+            val store = FakeStore()
+            service(MutableClock(t0), store).getIvRank(symbol)
+
+            assertEquals(listOf(365), requestedDays)
+            assertEquals(4, store.saved[symbol]!!.history.size, "the daily IV series is persisted for incremental refreshes")
+        }
+
+    @Test
+    fun `refresh with stored history asks IBKR only for the days since the last stored bar`() =
+        runTest {
+            // Stored series ends 2026-06-14; clock is 2026-06-16 → 2 days + 1 overlap.
+            val stored =
+                listOf(
+                    IvPoint(LocalDate.of(2026, 6, 10), 0.9),
+                    IvPoint(LocalDate.of(2026, 6, 14), 0.05),
+                )
+            val store =
+                FakeStore(
+                    preset =
+                        mapOf(
+                            symbol to
+                                StoredIvRank(
+                                    rank = 10.0,
+                                    currentIv = 0.05,
+                                    calculatedAt = t0.minus(2, ChronoUnit.HOURS),
+                                    history = stored,
+                                ),
+                        ),
+                )
+            val svc = service(MutableClock(t0), store)
+            svc.warmCache()
+            svc.getIvRank(symbol)
+
+            assertEquals(listOf(4), requestedDays, "only the missing days are requested, not 365")
+            val saved = store.saved[symbol]!!
+            // Merged: stored 0.9 / 0.05 plus fetched 0.2, 0.1, 0.5, 0.3 (Jan dates sort first) → current 0.05
+            assertEquals(6, saved.history.size)
+            assertEquals(0.05, saved.summary!!.min, 1e-9, "the stored minimum still counts")
+            assertEquals(0.9, saved.summary!!.max, 1e-9, "the stored maximum still counts")
         }
 }
