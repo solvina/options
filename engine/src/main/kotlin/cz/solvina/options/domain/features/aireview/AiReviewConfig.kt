@@ -28,6 +28,12 @@ data class AiReviewConfig(
      * review because no decision will ever use it.
      */
     val decisionTimesNy: List<LocalTime> = listOf(LocalTime.of(13, 0), LocalTime.of(15, 0)),
+    /**
+     * A decision waits for a running scan, so it can run after its scheduled time. Until it has
+     * run — for at most this long after its time — it counts as still ahead, and titles qualifying
+     * meanwhile are reviewed (deadline = scheduled time + this). Matches the decision job timeout.
+     */
+    val pendingDecisionGraceMinutes: Long = 20,
     /** A reviewer with no heartbeat for this long is reported SILENT. */
     val silentAfterSeconds: Long = 180,
     /**

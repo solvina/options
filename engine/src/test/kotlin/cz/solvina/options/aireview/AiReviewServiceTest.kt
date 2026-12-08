@@ -7,6 +7,7 @@ import cz.solvina.options.domain.features.aireview.AiReviewService
 import cz.solvina.options.domain.features.aireview.AiReviewerState
 import cz.solvina.options.domain.features.aireview.AiTaskStatus
 import cz.solvina.options.domain.features.aireview.AiVerdict
+import cz.solvina.options.domain.features.aireview.PoolDecisionLog
 import cz.solvina.options.domain.features.aireview.PromptOutcome
 import cz.solvina.options.domain.features.aireview.ResultSubmission
 import cz.solvina.options.domain.features.aireview.ReviewerConfig
@@ -53,7 +54,8 @@ class AiReviewServiceTest {
             reviewers = listOf(ReviewerConfig("claude-opus", primary = true), ReviewerConfig("openai-gpt")),
             dailyTaskCap = 3,
         )
-    private val service = AiReviewService(store, config, clock)
+    private val decisionLog = PoolDecisionLog()
+    private val service = AiReviewService(store, config, clock, decisionLog)
 
     private fun snapshot(
         symbol: String = "NUE",
@@ -90,10 +92,38 @@ class AiReviewServiceTest {
             assertEquals(day.atTime(15, 0).atZone(ny).toInstant(), service.nextDecision(afternoon))
 
             val late = day.atTime(15, 10).atZone(ny).toInstant()
+            decisionLog.markRun(day.atTime(15, 0, 2).atZone(ny).toInstant())
             val task = assertNotNull(service.createTask(snapshot(asOf = late)))
             assertEquals(AiTaskStatus.SKIPPED, task.status)
             assertEquals("AFTER_FINAL_DECISION", task.skipReason)
             assertTrue(store.results.isEmpty(), "nobody is asked to review a title no decision will use")
+        }
+
+    @Test
+    fun `a decision still waiting for a scan is ahead - the title is reviewed until the decision runs`() =
+        runTest {
+            // 12-07: the 15:00 top-up waited for a scan and ran at 15:08; PLTR qualified at 15:03.
+            val top = day.atTime(15, 0).atZone(ny).toInstant()
+            val gap = day.atTime(15, 3).atZone(ny).toInstant()
+            val task = assertNotNull(service.createTask(snapshot("PLTR", asOf = gap)))
+            assertEquals(AiTaskStatus.OPEN, task.status)
+            assertEquals(top.plus(Duration.ofMinutes(20)), task.deadlineAt, "deadline = end of the pending grace")
+
+            // Once the decision has run, a later title is past the final decision again.
+            decisionLog.markRun(day.atTime(15, 8).atZone(ny).toInstant())
+            assertNull(service.nextDecision(day.atTime(15, 9).atZone(ny).toInstant()))
+        }
+
+    @Test
+    fun `a decision that never runs stops counting as ahead after the grace`() =
+        runTest {
+            // e.g. skipped because IBKR was disconnected: nothing marked as run.
+            assertNull(service.nextDecision(day.atTime(15, 21).atZone(ny).toInstant()))
+            // The main decision late but not run yet: still ahead, deadline at the end of its grace.
+            assertEquals(
+                day.atTime(13, 20).atZone(ny).toInstant(),
+                service.nextDecision(day.atTime(13, 5).atZone(ny).toInstant()),
+            )
         }
 
     @Test

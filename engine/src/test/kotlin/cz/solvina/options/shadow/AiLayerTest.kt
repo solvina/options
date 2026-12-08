@@ -4,7 +4,9 @@ import cz.solvina.options.aireview.testSnapshot
 import cz.solvina.options.domain.features.aireview.AiReviewConfig
 import cz.solvina.options.domain.features.aireview.AiReviewReportService
 import cz.solvina.options.domain.features.aireview.AiReviewService
+import cz.solvina.options.domain.features.aireview.AiTaskStatus
 import cz.solvina.options.domain.features.aireview.AiVerdict
+import cz.solvina.options.domain.features.aireview.PoolDecisionLog
 import cz.solvina.options.domain.features.aireview.ResultSubmission
 import cz.solvina.options.domain.features.aireview.ReviewerConfig
 import cz.solvina.options.domain.features.execution.model.TradeExecutionRequest
@@ -83,7 +85,8 @@ class AiLayerTest {
     private val clock = SettableClock(morning)
     private val store = InMemoryAiReviewStore()
     private val config = AiReviewConfig(enabled = true, reviewers = listOf(ReviewerConfig("claude-opus", primary = true)))
-    private val aiReview = AiReviewService(store, config, clock)
+    private val decisionLog = PoolDecisionLog()
+    private val aiReview = AiReviewService(store, config, clock, decisionLog)
     private val port = InMemoryPort()
     private val market = mockk<MarketDataPort>()
     private val universe =
@@ -160,6 +163,26 @@ class AiLayerTest {
             assertEquals(rows.getValue("GILD").id, decisions.getValue("GILD")!!.shadowSpreadId)
             assertEquals(false, decisions.getValue("XOM")!!.wouldGate)
             assertEquals("DROPPED", decisions.getValue("MPC")!!.action)
+        }
+
+    @Test
+    fun `a title reviewed while the final decision waited for a scan is decided by it, or DROPPED`() =
+        runTest {
+            // 12-07: the 15:00 top-up ran at 15:08; PLTR and NUE first qualified at 15:03.
+            val gap = day.atTime(15, 3).atZone(ny).toInstant()
+            clock.now = gap
+            val pltr = assertNotNull(aiReview.createTask(testSnapshot("PLTR", gap)))
+            assertNotNull(aiReview.createTask(testSnapshot("NUE", gap)))
+            assertEquals(AiTaskStatus.OPEN, pltr.status)
+
+            val ranAt = day.atTime(15, 8).atZone(ny).toInstant()
+            clock.now = ranAt
+            decisionLog.markRun(ranAt)
+            shadows.recordDecision(listOf(candidate("PLTR", 0.8)))
+
+            val decisions = store.tasks.values.associate { it.symbol.value to it.decision }
+            assertNotNull(decisions.getValue("PLTR"), "the late decision saw the reviewed title")
+            assertEquals("DROPPED", decisions.getValue("NUE")!!.action, "the last decision is the last chance")
         }
 
     @Test

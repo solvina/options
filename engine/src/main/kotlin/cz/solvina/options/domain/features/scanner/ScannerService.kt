@@ -2,6 +2,7 @@ package cz.solvina.options.domain.features.scanner
 
 import cz.solvina.options.domain.features.account.EffectiveAccountService
 import cz.solvina.options.domain.features.aireview.CandidateReviewPort
+import cz.solvina.options.domain.features.aireview.PoolDecisionLog
 import cz.solvina.options.domain.features.execution.TradeExecutionPort
 import cz.solvina.options.domain.features.execution.model.TradeExecutionRequest
 import cz.solvina.options.domain.features.market.OptionChainPort
@@ -68,6 +69,8 @@ class ScannerService(
     private val scanTelemetry: ScanTelemetryPort = ScanTelemetryPort.NoOp,
     /** The AI reviewer's preferred other spread, followed as a would-be trade (never traded). */
     private val aiPreference: AiPreferencePort = AiPreferencePort.NoOp,
+    /** When decisions actually ran, so a late-running one still counts as ahead for AI review. */
+    private val decisionLog: PoolDecisionLog? = null,
 ) : ScannerPort {
     private val ivRanksSnapshot = ConcurrentHashMap<String, Double>()
 
@@ -277,6 +280,8 @@ class ScannerService(
     suspend fun decidePool(finalOfDay: Boolean) =
         passMutex.withLock {
             val candidatePool = pool?.takeIf { poolConfig.enabled } ?: return@withLock
+            // The decision is happening now — even if it ends early below (no titles, no account).
+            decisionLog?.markRun(Instant.now(clock))
             val totalCapital =
                 effectiveAccount.detail()?.totalCapital ?: run {
                     logger.warn { "Pool decision skipped: account size not available" }

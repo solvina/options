@@ -27,6 +27,7 @@ class AiReviewService(
     private val store: AiReviewStorePort,
     private val config: AiReviewConfig,
     private val clock: Clock,
+    private val decisionLog: PoolDecisionLog = PoolDecisionLog(),
 ) {
     /**
      * Records a review task for a freshly qualified candidate. Idempotent per (trading date,
@@ -133,7 +134,10 @@ class AiReviewService(
             val o = bySymbol[task.symbol]
             val decision =
                 when {
-                    o == null && task.deadlineAt?.isAfter(at) == false -> TaskDecision(at, "DROPPED")
+                    // Missing once its decision has passed — or at the day's last decision, which
+                    // may run before a pending-grace deadline (see [nextDecision]).
+                    o == null && (task.deadlineAt?.isAfter(at) == false || nextDecision(at) == null) ->
+                        TaskDecision(at, "DROPPED")
                     o == null -> null
                     o.strategyId != task.strategyId -> TaskDecision(at, "STRATEGY_CHANGED", o.rank, o.score)
                     else ->
@@ -173,9 +177,18 @@ class AiReviewService(
         store.saveSurfacing(task.copy(emailedAt = Instant.now(clock), emailHadVerdict = withVerdict))
     }
 
-    /** The first pool decision after [at] on the same NY trading day, or null after the last one. */
+    /**
+     * The deadline of a task created at [at]: the first pool decision of the same NY trading day
+     * that has not happened yet, or null after the last one.
+     *
+     * A decision waits for a running scan, so its scheduled time can pass before it runs. Until it
+     * has run (at most [AiReviewConfig.pendingDecisionGraceMinutes] past its time) it is still
+     * ahead, and the deadline becomes the end of that grace — a reviewer only claims tasks whose
+     * deadline lies in the future.
+     */
     fun nextDecision(at: Instant): Instant? {
         val ny = at.atZone(NEW_YORK)
+        val grace = Duration.ofMinutes(config.pendingDecisionGraceMinutes)
         return config.decisionTimesNy
             .sorted()
             .map {
@@ -184,7 +197,13 @@ class AiReviewService(
                     .atTime(it)
                     .atZone(NEW_YORK)
                     .toInstant()
-            }.firstOrNull { it.isAfter(at) }
+            }.firstNotNullOfOrNull { scheduled ->
+                when {
+                    scheduled.isAfter(at) -> scheduled
+                    at.isBefore(scheduled.plus(grace)) && !decisionLog.ranSince(scheduled) -> scheduled.plus(grace)
+                    else -> null
+                }
+            }
     }
 
     suspend fun claim(
