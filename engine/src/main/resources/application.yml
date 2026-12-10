@@ -397,3 +397,8 @@ news:
   lookback-days: 7
   max-headlines: 25
   max-articles: 3
+
+# 2026-12-09: adverse-selection audit of every filled entry (resting-order guard, rule 6). Observe-only:
+# spot/delta/mid at signal vs fill, mark-outs +5m/+1h/+1d (table fill_audit, TRADES FILLAUDIT/MARKOUT).
+fill-audit:
+  adverse-move-pct: 0.005   # underlying moved > 0.5% against the position between signal and fill

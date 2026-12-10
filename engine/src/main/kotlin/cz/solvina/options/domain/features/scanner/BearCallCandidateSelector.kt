@@ -339,6 +339,8 @@ class BearCallCandidateSelector(
                 boughtAsk = boughtQuote.ask.amount,
                 boughtMid = boughtQuote.mid.amount,
                 underlyingPriceAtEntry = underlyingPrice.amount,
+                soldDeltaAtSignal = soldQuote.greeks.delta,
+                signalAt = Instant.now(clock),
             )
         return CandidateResult.Selected(request, detail, opportunity)
     }

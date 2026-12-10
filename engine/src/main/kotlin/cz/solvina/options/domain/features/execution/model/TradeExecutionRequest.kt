@@ -4,6 +4,7 @@ import cz.solvina.options.domain.features.spread.model.StrategyId
 import cz.solvina.options.domain.models.OptionContract
 import cz.solvina.options.domain.models.Symbol
 import java.math.BigDecimal
+import java.time.Instant
 
 data class TradeExecutionRequest(
     val soldContract: OptionContract,
@@ -28,4 +29,8 @@ data class TradeExecutionRequest(
     /** Underlying spot price at scan time — used as drift anchor during execution. */
     val underlyingPriceAtEntry: BigDecimal,
     val quantity: Int = 1,
+    /** Short-leg delta when the request was priced — fill audit (D0). */
+    val soldDeltaAtSignal: Double? = null,
+    /** When the request was priced (the signal the order acts on) — fill audit. */
+    val signalAt: Instant? = null,
 )

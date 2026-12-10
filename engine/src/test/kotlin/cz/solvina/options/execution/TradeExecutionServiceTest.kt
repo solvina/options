@@ -6,8 +6,14 @@ import cz.solvina.options.domain.features.account.EffectiveAccountService
 import cz.solvina.options.domain.features.execution.PreTradeValidator
 import cz.solvina.options.domain.features.execution.SpreadEntryWriterRegistry
 import cz.solvina.options.domain.features.execution.TradeExecutionService
+import cz.solvina.options.domain.features.execution.audit.FillAudit
+import cz.solvina.options.domain.features.execution.audit.FillAuditPort
+import cz.solvina.options.domain.features.execution.audit.FillAuditService
+import cz.solvina.options.domain.features.execution.audit.Markout
+import cz.solvina.options.domain.features.execution.audit.MarkoutPoint
 import cz.solvina.options.domain.features.execution.model.ExecutionOutcome
 import cz.solvina.options.domain.features.execution.model.TradeExecutionRequest
+import cz.solvina.options.domain.features.market.MarketDataPort
 import cz.solvina.options.domain.features.market.MarketTickPort
 import cz.solvina.options.domain.features.market.SpreadCreditTick
 import cz.solvina.options.domain.features.order.LegAction
@@ -31,6 +37,7 @@ import cz.solvina.options.domain.models.OptionContract
 import cz.solvina.options.domain.models.OptionType
 import cz.solvina.options.domain.models.Symbol
 import cz.solvina.options.testutil.InMemoryBearCallSpreadPort
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
@@ -45,6 +52,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
@@ -126,6 +134,7 @@ class TradeExecutionServiceTest {
         config: ScannerConfig = baseConfig,
         bullPutConfig: BullPutScannerConfig = baseBullPut,
         universePort: UniversePort = mockk(relaxed = true),
+        fillAudit: FillAuditService? = null,
     ): TradeExecutionService {
         val spreadQuery = SpreadQueryFacade(spreadPort, InMemoryBearCallSpreadPort())
         return TradeExecutionService(
@@ -145,12 +154,56 @@ class TradeExecutionServiceTest {
             strategyParams = StrategyParamsRegistry(listOf(bullPutConfig, BearCallScannerConfig())),
             clock = Clock.systemUTC(),
             scope = backgroundScope,
+            fillAudit = fillAudit,
         )
     }
 
     // -------------------------------------------------------------------------
     // Tests
     // -------------------------------------------------------------------------
+
+    @Test
+    fun a_fill_is_audited_against_its_signal() =
+        runTest {
+            val fillChannel = Channel<OrderStatus>(1)
+            val audits = mutableListOf<FillAudit>()
+            val auditPort =
+                object : FillAuditPort {
+                    override suspend fun save(audit: FillAudit) = audit.also { audits += it }
+
+                    override suspend fun findIncomplete(since: Instant) = emptyList<FillAudit>()
+
+                    override suspend fun saveMarkout(
+                        auditId: UUID,
+                        markout: Markout,
+                        point: MarkoutPoint,
+                    ) {}
+                }
+            val market = mockk<MarketDataPort>()
+            coEvery { market.getUnderlyingPrice(symbol) } returns Money(BigDecimal("497"))
+            val audit = FillAuditService(auditPort, market, mockk(relaxed = true), Clock.systemUTC(), 0.005)
+            val service =
+                buildService(
+                    marketTickPort = fixedMarketTickPort(497.0, tickFlowAtCredit(1.00)),
+                    orderExecutionPort =
+                        immediateComboOrderPort(fillChannel) { _, _, _ ->
+                            fillChannel.send(OrderStatus.FILLED)
+                        },
+                    fillAudit = audit,
+                )
+
+            val result = service.execute(buildRequest(targetCredit = BigDecimal("1.00")).copy(soldDeltaAtSignal = -0.25))
+            runCurrent()
+
+            assertEquals(ExecutionOutcome.FILLED, result.outcome)
+            val a = audits.single()
+            assertEquals(BigDecimal("500"), a.spotAtSignal)
+            assertEquals(0, BigDecimal("497").compareTo(a.spotAtFill), "spot at fill: ${a.spotAtFill}")
+            assertEquals(true, a.adverse, "the underlying fell 0.6% toward the short put")
+            assertEquals(-0.25, a.shortDeltaAtSignal)
+            assertEquals(result.comboOrderId, a.orderId)
+            assertNotNull(a.spreadId)
+        }
 
     @Test
     fun fills_immediately_at_target_credit() =

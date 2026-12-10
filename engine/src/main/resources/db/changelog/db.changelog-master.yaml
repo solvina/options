@@ -97,3 +97,5 @@ databaseChangeLog:
       file: db/changelog/v50__ai_preferred_strategy.yaml
   - include:
       file: db/changelog/v51__iv_daily_history.yaml
+  - include:
+      file: db/changelog/v52__fill_audit.yaml

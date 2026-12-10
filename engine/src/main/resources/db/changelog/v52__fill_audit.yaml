@@ -1,0 +1,48 @@
+databaseChangeLog:
+  # ---------------------------------------------------------------------------
+  # 2026-12-09: adverse-selection audit of every filled entry (resting-order guard, rule 6).
+  # Spot / short-leg delta / mid at the signal vs at the fill, an "adverse" flag when the
+  # underlying moved against the position between them, and mark-outs (spread mid + spot)
+  # 5 min, 1 h and 1 day after the fill. Observe-only; nothing reads it to trade.
+  # ---------------------------------------------------------------------------
+  - changeSet:
+      id: v52__fill_audit
+      author: claude
+      changes:
+        - createTable:
+            tableName: fill_audit
+            columns:
+              - column: { name: id, type: UUID, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: spread_id, type: UUID }
+              - column: { name: order_id, type: INTEGER }
+              - column: { name: symbol, type: TEXT, constraints: { nullable: false } }
+              - column: { name: strategy_id, type: TEXT, constraints: { nullable: false } }
+              - column: { name: option_type, type: TEXT, constraints: { nullable: false } }
+              - column: { name: expiry, type: DATE, constraints: { nullable: false } }
+              - column: { name: short_strike, type: "NUMERIC(12, 4)", constraints: { nullable: false } }
+              - column: { name: long_strike, type: "NUMERIC(12, 4)", constraints: { nullable: false } }
+              - column: { name: signal_at, type: "TIMESTAMP WITH TIME ZONE", constraints: { nullable: false } }
+              - column: { name: filled_at, type: "TIMESTAMP WITH TIME ZONE", constraints: { nullable: false } }
+              - column: { name: spot_at_signal, type: "NUMERIC(12, 4)", constraints: { nullable: false } }
+              - column: { name: spot_at_fill, type: "NUMERIC(12, 4)" }
+              - column: { name: short_delta_at_signal, type: "DOUBLE PRECISION" }
+              - column: { name: short_delta_at_fill, type: "DOUBLE PRECISION" }
+              - column: { name: mid_at_signal, type: "NUMERIC(12, 4)", constraints: { nullable: false } }
+              - column: { name: mid_at_submit, type: "NUMERIC(12, 4)" }
+              - column: { name: fill_credit, type: "NUMERIC(12, 4)", constraints: { nullable: false } }
+              - column: { name: move_against_pct, type: "DOUBLE PRECISION" }
+              - column: { name: adverse, type: BOOLEAN, constraints: { nullable: false } }
+              - column: { name: m5_at, type: "TIMESTAMP WITH TIME ZONE" }
+              - column: { name: m5_mid, type: "NUMERIC(12, 4)" }
+              - column: { name: m5_spot, type: "NUMERIC(12, 4)" }
+              - column: { name: h1_at, type: "TIMESTAMP WITH TIME ZONE" }
+              - column: { name: h1_mid, type: "NUMERIC(12, 4)" }
+              - column: { name: h1_spot, type: "NUMERIC(12, 4)" }
+              - column: { name: d1_at, type: "TIMESTAMP WITH TIME ZONE" }
+              - column: { name: d1_mid, type: "NUMERIC(12, 4)" }
+              - column: { name: d1_spot, type: "NUMERIC(12, 4)" }
+        - createIndex:
+            tableName: fill_audit
+            indexName: idx_fill_audit_filled_at
+            columns:
+              - column: { name: filled_at }

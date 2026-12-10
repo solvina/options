@@ -1,5 +1,7 @@
 package cz.solvina.options.domain.features.execution
 
+import cz.solvina.options.domain.features.execution.audit.FillAuditService
+import cz.solvina.options.domain.features.execution.audit.FillObservation
 import cz.solvina.options.domain.features.execution.model.ExecutionOutcome
 import cz.solvina.options.domain.features.execution.model.TradeExecutionRequest
 import cz.solvina.options.domain.features.execution.model.TradeExecutionResult
@@ -72,6 +74,8 @@ class TradeExecutionService(
     // Would-be spread tracking (paper can't fill near mid; see ShadowSpreadService). Optional so unit
     // tests need not supply it; recording never influences the execution result.
     private val shadowSpreads: ShadowSpreadService? = null,
+    // Adverse-selection audit of each fill (observe-only; never influences the order).
+    private val fillAudit: FillAuditService? = null,
 ) : TradeExecutionPort {
     private val inFlightSymbols = ConcurrentHashMap<Symbol, Unit>()
     private val cooldownUntil = ConcurrentHashMap<Symbol, Instant>()
@@ -302,6 +306,9 @@ class TradeExecutionService(
         var ticksSinceAdjust = 0
         // Fill-quality metrics for the EXEC journal line.
         val submittedAt = Instant.now(clock)
+        // Last spot / short-leg delta the loop saw — the fill audit's "at fill" values.
+        var lastSpot: Double? = null
+        var lastSoldDelta: Double? = freshTick?.soldDelta
         var amends = 0
         // Ladder step sized so the timer walk from the start price reaches the floor in
         // entryLadderMinutes (then rests there if entryRestAtFloor). 0 -> one tick per step.
@@ -502,6 +509,7 @@ class TradeExecutionService(
                         }
 
                         is ExecutionEvent.Underlying -> {
+                            lastSpot = event.price
                             val entryPrice = request.underlyingPriceAtEntry.toDouble()
                             val drift = abs(event.price - entryPrice) / entryPrice
                             val driftThreshold = strategyParams.forStrategy(request.strategyId).driftProtectionPct
@@ -524,6 +532,7 @@ class TradeExecutionService(
                         }
 
                         is ExecutionEvent.Credit -> {
+                            event.tick.soldDelta?.let { lastSoldDelta = it }
                             if (config.ticksBeforePriceAdjust <= 0) continue
                             ticksSinceAdjust++
                             if (ticksSinceAdjust >= config.ticksBeforePriceAdjust) {
@@ -653,6 +662,19 @@ class TradeExecutionService(
                     currentOrderId,
                     creditSide = true,
                 )
+            }
+            fillAudit?.let { audit ->
+                val observation =
+                    FillObservation(
+                        spreadId = pendingSpread.id,
+                        orderId = currentOrderId,
+                        filledAt = Instant.now(clock),
+                        spotAtFill = lastSpot?.toBigDecimal()?.setScale(4, RoundingMode.HALF_UP),
+                        shortDeltaAtFill = lastSoldDelta,
+                        midAtSubmit = entryMid,
+                        fillCredit = grossCredit,
+                    )
+                scope.launch { audit.recordFill(request, observation) }
             }
             return TradeExecutionResult(ExecutionOutcome.FILLED, netCredit, currentOrderId)
         }
