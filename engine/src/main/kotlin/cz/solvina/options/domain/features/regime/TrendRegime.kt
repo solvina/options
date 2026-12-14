@@ -1,6 +1,8 @@
 package cz.solvina.options.domain.features.regime
 
 import java.math.BigDecimal
+import java.time.Instant
+import java.time.LocalDate
 
 /** A symbol's trend regime — the directional backdrop for a spread strategy (bull/bear/neutral). */
 enum class TrendRegime { UPTREND, DOWNTREND, NEUTRAL }
@@ -32,6 +34,10 @@ data class RegimeSignal(
     val bias: DirectionalBias = DirectionalBias.NEUTRAL,
     /** Close-to-close change over the last 10 sessions, in percent; null with too little history. */
     val change10dPct: Double? = null,
+    /** Date of the newest daily bar the signal was computed from; null = never computed. */
+    val asOf: LocalDate? = null,
+    /** When the signal was computed; null = never computed (a placeholder, always stale). */
+    val computedAt: Instant? = null,
 )
 
 /**

@@ -1,0 +1,34 @@
+databaseChangeLog:
+  # ---------------------------------------------------------------------------
+  # 2026-12-14: persisted daily trend regime per symbol (trend SMA-fast/slow + RSI → bias).
+  # One row per symbol per bar date (as_of). A restarted engine reloads the latest row per symbol
+  # instead of re-fetching; staleness (computed_at / as_of) gates new entries fail-closed.
+  # ---------------------------------------------------------------------------
+  - changeSet:
+      id: v53__symbol_regime
+      author: claude
+      changes:
+        - createTable:
+            tableName: symbol_regime
+            columns:
+              - column: { name: id, type: UUID, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: symbol, type: TEXT, constraints: { nullable: false } }
+              - column: { name: as_of, type: DATE, constraints: { nullable: false } }
+              - column: { name: computed_at, type: "TIMESTAMP WITH TIME ZONE", constraints: { nullable: false } }
+              - column: { name: regime, type: TEXT, constraints: { nullable: false } }
+              - column: { name: bias, type: TEXT, constraints: { nullable: false } }
+              - column: { name: rsi, type: "NUMERIC(8, 2)" }
+              - column: { name: last_close, type: "NUMERIC(14, 4)" }
+              - column: { name: sma_fast, type: "NUMERIC(14, 4)" }
+              - column: { name: sma_slow, type: "NUMERIC(14, 4)" }
+              - column: { name: change_10d_pct, type: "DOUBLE PRECISION" }
+        - addUniqueConstraint:
+            tableName: symbol_regime
+            columnNames: symbol, as_of
+            constraintName: uq_symbol_regime_symbol_as_of
+        - createIndex:
+            tableName: symbol_regime
+            indexName: ix_symbol_regime_symbol_computed
+            columns:
+              - column: { name: symbol }
+              - column: { name: computed_at, descending: true }

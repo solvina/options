@@ -250,7 +250,10 @@ notifications:
 
 # Market regime: trend (SMA-fast vs SMA-slow) + momentum (RSI) → directional bias that gates
 # strategy selection (bull put vs bear call) per symbol. gating-enabled=true makes the bias vote;
-# false = observe-only (logged, no gate). Warmed off-path daily 07:00 + at startup.
+# false = observe-only (logged, no gate). Persisted per symbol per day (symbol_regime, v53); warmed
+# daily 07:00, reloaded from the DB at startup, and stale symbols re-fetched by a 10-min freshness
+# check. FAIL-CLOSED (2026-12-14): with gating on, a missing/stale regime → no new entries on that
+# symbol (exits unaffected). Manual: POST /options/regime/refresh, GET /options/regime/status.
 regime:
   lookback-days: 250
   sma-fast: 50
@@ -259,6 +262,10 @@ regime:
   rsi-overbought: 70.0
   rsi-oversold: 30.0
   gating-enabled: true      # directional gate ON (paper observation)
+  max-age-hours: 26         # older regime = stale → no new entries on that symbol
+  max-bar-age-days: 5       # newest daily bar behind a regime may be at most this old
+  retry-min-gap-minutes: 20 # freshness check re-fetches stale symbols at most this often
+  stale-alert-threshold: 10 # Telegram alert when this many symbols are stale
 
 # Position reconciliation: alert on IBKR positions not managed by any OPEN spread.
 reconciliation:

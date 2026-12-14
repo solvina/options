@@ -345,9 +345,20 @@ class ScannerService(
         // Directional gate: when regime gating is on, the symbol's trend+RSI bias decides which
         // strategy is eligible, so bull put and bear call each fire on their own signal instead of
         // bull put always winning by position. BULLISH → bull put only; BEARISH → bear call only;
-        // NEUTRAL (or gating off / regime unavailable) → both are eligible, bull-put-first fallback.
+        // NEUTRAL (or gating off) → both are eligible, bull-put-first fallback.
+        // Fail-closed (2026-12-14): with gating on, a missing or stale regime opens NOTHING on this
+        // symbol — no default bias. Exits are untouched; the warmup service re-initialises stale data.
         val gating = regimeService.gatingEnabled()
-        val bias = if (gating) regimeService.biasFor(symbol) else null
+        val bias =
+            if (gating) {
+                regimeService.freshBiasFor(symbol) ?: run {
+                    tradeLogger.info { "GATE   $symbol  no fresh trend data — no new entries" }
+                    recordStatus(symbol, runId, ScanOutcome.GATE_SUPPRESSED, null, null, null, null, "stale regime")
+                    return
+                }
+            } else {
+                null
+            }
         val bullAllowed = bias == null || bias == DirectionalBias.BULLISH || bias == DirectionalBias.NEUTRAL
         val bearAllowed = bias == null || bias == DirectionalBias.BEARISH || bias == DirectionalBias.NEUTRAL
 

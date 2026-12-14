@@ -35,6 +35,7 @@ import cz.solvina.options.domain.models.Symbol
 import cz.solvina.options.testutil.InMemoryBearCallSpreadPort
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -197,6 +198,57 @@ class ScannerServiceTest {
             Thread.sleep(500)
             assertEquals(1, executionPort.executions.size)
             assertEquals(spy, executionPort.executions.first().underlyingSymbol)
+        }
+
+    // -------------------------------------------------------------------------
+    // Directional gate: fail-closed on stale/missing regime (2026-12-14)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `with gating on, a symbol without a fresh regime opens nothing`() =
+        runTest {
+            val executionPort = FakeExecutionPort()
+            val bearSelector = mockk<BearCallCandidateSelector>(relaxed = true)
+            val regime = mockk<cz.solvina.options.domain.features.regime.TrendRegimeService>(relaxed = true)
+            every { regime.gatingEnabled() } returns true
+            every { regime.freshBiasFor(spy) } returns null
+            val scanner =
+                buildScanner(
+                    executionPort = executionPort,
+                    watchlist = listOf(spy),
+                    bearCallSelector = bearSelector,
+                    bearCallConfig = BearCallScannerConfig(enabled = true),
+                    regimeService = regime,
+                )
+            coEvery { selector.select(spy, any()) } returns selectedResult
+
+            scanner.scan()
+
+            coVerify(exactly = 0) { selector.select(any(), any()) }
+            coVerify(exactly = 0) { bearSelector.select(any(), any()) }
+            Thread.sleep(300)
+            assertEquals(0, executionPort.executions.size)
+        }
+
+    @Test
+    fun `with gating on, a fresh bearish regime runs only the bear call`() =
+        runTest {
+            val bearSelector = mockk<BearCallCandidateSelector>(relaxed = true)
+            val regime = mockk<cz.solvina.options.domain.features.regime.TrendRegimeService>(relaxed = true)
+            every { regime.gatingEnabled() } returns true
+            every { regime.freshBiasFor(spy) } returns cz.solvina.options.domain.features.regime.DirectionalBias.BEARISH
+            val scanner =
+                buildScanner(
+                    watchlist = listOf(spy),
+                    bearCallSelector = bearSelector,
+                    bearCallConfig = BearCallScannerConfig(enabled = true),
+                    regimeService = regime,
+                )
+
+            scanner.scan()
+
+            coVerify(exactly = 0) { selector.select(any(), any()) }
+            coVerify(exactly = 1) { bearSelector.select(spy, any()) }
         }
 
     // -------------------------------------------------------------------------
@@ -396,6 +448,7 @@ class ScannerServiceTest {
         poolConfig: ScannerPoolConfig = ScannerPoolConfig(),
         pool: DailyCandidatePool? = null,
         candidateReview: CandidateReviewPort = CandidateReviewPort.NoOp,
+        regimeService: cz.solvina.options.domain.features.regime.TrendRegimeService = mockk(relaxed = true),
     ): ScannerService {
         val universePort =
             object : UniversePort {
@@ -449,7 +502,7 @@ class ScannerServiceTest {
             config = config,
             clock = Clock.systemUTC(),
             optionChainPort = mockk(relaxed = true),
-            regimeService = mockk(relaxed = true),
+            regimeService = regimeService,
             scope = scope,
             poolConfig = poolConfig,
             pool = pool,

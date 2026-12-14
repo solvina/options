@@ -99,3 +99,5 @@ databaseChangeLog:
       file: db/changelog/v51__iv_daily_history.yaml
   - include:
       file: db/changelog/v52__fill_audit.yaml
+  - include:
+      file: db/changelog/v53__symbol_regime.yaml
